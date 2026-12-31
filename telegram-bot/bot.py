@@ -71,7 +71,7 @@ async def handle_media(update: Update, context: ContextTypes.DEFAULT_TYPE):
         while not download_task.done():
             await asyncio.wait({download_task}, timeout=15)
             if not download_task.done():
-                elapsed = int(time.monotonic - start)
+                elapsed = int(time.monotonic() - start)
                 try:
                     await status_msg.edit_text(f"Still downloading '{display_name}'..({elapsed})s")
                 except Exception:
