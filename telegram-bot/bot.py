@@ -8,6 +8,8 @@ folder Jellyfin scans.
 
 import os
 import shutil
+import time
+import asyncio
 import logging
 import requests
 from telegram import Update
@@ -60,9 +62,26 @@ async def handle_media(update: Update, context: ContextTypes.DEFAULT_TYPE):
         await message.reply_text("Send me a video file and I'll add it to Jellyfin.")
         return
 
-    await message.reply_text(f"Downloading '{file_obj.file_name or 'file'}'...")
+    display_name = file_obj.file_name or "file"
+    status_msg = await message.reply_text(f"Downloading '{display_name}'...")
+    start = time.monotonic()
 
-    tg_file = await context.bot.get_file(file_obj.file_id)
+    download_task = asyncio.create_task(context.bot.get_file(file_obj.file_id))
+    try:
+        while not download_task.done():
+            await asyncio.wait({download_task}, timeout=15)
+            if not download_task.done():
+                elapsed = int(time.monotonic - start)
+                try:
+                    await status_msg.edit_text(f"Still downloading '{display_name}'..({elapsed})s")
+                    except Exception:
+                        pass
+        tg_file = download_task.result()
+    except Exception as e:
+        log.error(f"get_file failed: {e}")
+        await status_msg.edit_text(f"Download failed: {e}")
+        return
+    
     os.makedirs(DOWNLOAD_DIR, exist_ok=True)
     dest_name = file_obj.file_name or f"{file_obj.file_id}.mp4"
     dest_path = os.path.join(DOWNLOAD_DIR, dest_name)
@@ -70,13 +89,20 @@ async def handle_media(update: Update, context: ContextTypes.DEFAULT_TYPE):
     # In local mode, tg_file.file_path is a real path on the shared disk.
     # we just move it into our downloads folder.
     #(Fallback to a normal HTTP download if that path isn't reachable for some reason.)
-    if os.path.exists(tg_file.file_path):
-        shutil.move(tg_file.file_path, dest_path)
-    else:
-        await tg_file.download_to_drive(dest_path)
-
-    await message.reply_text(f"Saved as '{dest_name}'.")
-    notify_jellyfin_scan()
+    try:
+        await status_msg.edit_text(f"Download finished. Moving '{display_name}'...")
+        if os.path.exists(tg_file.file_path):
+            await asyncio.to_thread(shutil.move, tg_file.file_path, dest_path)
+        else:
+            await tg_file.download_to_drive(dest_path)
+    except Exception as e:
+        log.error(f"Saving file failed: {e}")
+        await status_msg.edit_text(f"Couldn't save the file: {e}")
+        return
+    
+    await asyncio.to_thread(notify_jellyfin_scan)
+    elapsed = int(time.monotonic() - start)
+    await status_msg.edit_text(f"Done! Saved as '{dest_name}' in {elapsed}s.")
     log.info(f"saved {dest_path} (requested by {user.id})")
 
 def main():
@@ -87,6 +113,11 @@ def main():
             .base_url(f"{LOCAL_API_URL}/bot")           #pointing to our telegram server
             .base_file_url(f"{LOCAL_API_URL}/file/bot") #same, for the file downloads
             .local_mode(True)                           #tells the library files live on the local disk
+            .read_timeout(3600)
+            .write_timeout(3600)
+            .connect_timeout(60)
+            .pool_timeout(3600)
+            .concurrent_updates(True)
             .build()
             )
     #Register the handler: "whenever a message contains a video OR any document, call the handle_media"
