@@ -74,8 +74,8 @@ async def handle_media(update: Update, context: ContextTypes.DEFAULT_TYPE):
                 elapsed = int(time.monotonic - start)
                 try:
                     await status_msg.edit_text(f"Still downloading '{display_name}'..({elapsed})s")
-                    except Exception:
-                        pass
+                except Exception:
+                    pass
         tg_file = download_task.result()
     except Exception as e:
         log.error(f"get_file failed: {e}")
