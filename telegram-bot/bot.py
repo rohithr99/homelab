@@ -18,6 +18,8 @@ from telegram.ext import ApplicationBuilder, MessageHandler, ContextTypes, filte
 BOT_TOKEN = os.environ["BOT_TOKEN"]
 LOCAL_API_URL = os.environ.get("LOCAL_API_URL", "http://telegram-bot-api:8081")
 DOWNLOAD_DIR = os.environ.get("DOWNLOAD_DIR", "/downloads")
+FILE_UID = int(os.environ.get("FILE_UID", "1000"))
+FILE_GID = int(os.environ.get("FILE_GID", "1000"))
 JELLYFIN_URL = os.environ.get("JELLYFIN_URL", "")
 JELLYFIN_API_KEY = os.environ.get("JELLYFIN_API_KEY", "")
 
@@ -99,7 +101,15 @@ async def handle_media(update: Update, context: ContextTypes.DEFAULT_TYPE):
         log.error(f"Saving file failed: {e}")
         await status_msg.edit_text(f"Couldn't save the file: {e}")
         return
-    
+
+    # The bot runs as root, so the saved file belongs to root. Hand it to the
+    # user Jellyfin and Radarr run as, and make it readable.
+    try:
+        os.chown(dest_path, FILE_UID, FILE_GID)
+        os.chmod(dest_path, 0o664)
+    except OSError as e:
+        log.warning(f"Could not fix permissions on {dest_path}: {e}")
+
     await asyncio.to_thread(notify_jellyfin_scan)
     elapsed = int(time.monotonic() - start)
     await status_msg.edit_text(f"Done! Saved as '{dest_name}' in {elapsed}s.")
